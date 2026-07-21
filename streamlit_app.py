@@ -24,6 +24,17 @@ class Player:
     rate: int
 
 
+def format_teams_for_copy(teams: Sequence[Sequence[Player]]) -> str:
+    """チーム分け結果を配信・チャットへ貼り付けやすい形式にする。"""
+    circled_numbers = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
+    lines = []
+    for index, team in enumerate(teams):
+        number = circled_numbers[index] if index < len(circled_numbers) else f"{index + 1}."
+        names = "・".join(player.name for player in sorted(team, key=lambda p: p.rate, reverse=True))
+        lines.append(f"{number}{names}")
+    return "\n".join(lines)
+
+
 def choose_team_sizes(player_count: int, target_size: int) -> list[int]:
     """目標人数に最も近く、各チーム2～8人になる人数配分を返す。"""
     if player_count < 4:
@@ -135,7 +146,7 @@ def parse_bulk_players(raw: str) -> tuple[list[tuple[str, int]], list[str]]:
         parsed.append((name, int(rate_raw)))
 
     if normalized.strip() and not matches:
-        errors.append("入力形式を確認してください。例：マリオ:2000, ルイージ:1900")
+        errors.append("入力形式を確認してください。例：マリオ:8000, ルイージ:9000")
     if len(parsed) > MAX_PLAYERS:
         errors.append(f"{MAX_PLAYERS}人を超えた分は読み込みませんでした。")
         parsed = parsed[:MAX_PLAYERS]
@@ -310,7 +321,7 @@ def render_app() -> None:
         f"""
         <h1 style="margin-bottom:0.2rem;">🏁 マリオカート ワールド オートバランス！</h1>
         <div style="font-size:0.95rem; opacity:0.85; margin-bottom:1rem;">
-          スプラ3版 by <a href="{X_URL}" target="_blank" style="text-decoration:none;">あすとらふぃーだ</a> を流用
+          by <a href="{X_URL}" target="_blank" style="text-decoration:none;">あすとらふぃーだ</a> 
         </div>
         """,
         unsafe_allow_html=True,
@@ -321,7 +332,7 @@ def render_app() -> None:
         レートに応じてチーム分けを行い、勝利チームのレートを更新できます。
 
         - 一括入力で反映した枠は、自動的に参加ONになります。
-        - 個別入力はフォーム内で行うため、日本語変換中に再実行されにくくなっています。
+        - 個別入力は名前を一通り入れた後レートを入力するのがオススメです。
         - 参加ONかつ名前が入っているプレイヤーだけを使用します。
         - 本アプリは非公式のファンメイドツールです。
         """
@@ -401,6 +412,15 @@ def render_app() -> None:
             st.markdown("&nbsp;", unsafe_allow_html=True)
             st.button("更新", type="primary", use_container_width=True, on_click=_update_winner_rates)
 
+        st.markdown("#### 📋 コピー用テキスト")
+        st.caption("テキスト欄を選択して、そのまま配信概要欄やチャットなどへコピーできます。")
+        st.text_area(
+            "チーム分け結果（コピー用）",
+            value=format_teams_for_copy(teams),
+            height=max(120, 34 * len(teams) + 24),
+            key=f"team_copy_text_{st.session_state.assignment_number}",
+        )
+
     st.divider()
     st.subheader("常連プレイヤー")
     with st.form("regular_form", clear_on_submit=False):
@@ -427,7 +447,7 @@ def render_app() -> None:
             "インポートする常連リスト",
             key="regular_import_text",
             height=120,
-            placeholder="マリオ：2100\nルイージ：1950",
+            placeholder="マリオ：8000\nルイージ：9000",
         )
         st.button("インポートする", use_container_width=True, on_click=_import_regulars)
 

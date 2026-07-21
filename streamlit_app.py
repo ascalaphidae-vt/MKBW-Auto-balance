@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""マリオカート ワールド向け、最大24人のレート式チーム分けアプリ。"""
+"""マリオカートワールド向け、最大24人のレート式チーム分けアプリ。"""
 
 from __future__ import annotations
 
@@ -71,9 +71,12 @@ def balance_players(
     *,
     seed: int | None = None,
     restarts: int = 140,
+    fixed_sizes: Sequence[int] | None = None,
 ) -> list[list[Player]]:
     """人数差を最大1人に保ち、チーム平均レート差を小さくする。"""
-    sizes = choose_team_sizes(len(players), target_size)
+    sizes = list(fixed_sizes) if fixed_sizes is not None else choose_team_sizes(len(players), target_size)
+    if sum(sizes) != len(players):
+        raise ValueError("チーム人数の合計とプレイヤー人数が一致しません。")
     rng = random.Random(seed)
     best_teams: list[list[Player]] | None = None
     best_score = float("inf")
@@ -126,6 +129,43 @@ def balance_players(
     return best_teams
 
 
+def balance_players_without_remainders(
+    players: Sequence[Player],
+    target_size: int,
+    *,
+    seed: int | None = None,
+) -> tuple[list[list[Player]], list[Player], float]:
+    """下位の端数を除いて均等化し、基礎平均の低いチームから端数を加える。"""
+    final_sizes = choose_team_sizes(len(players), target_size)
+    team_count = len(final_sizes)
+    base_size = min(final_sizes)
+    remainder_count = len(players) - (base_size * team_count)
+
+    if remainder_count == 0:
+        teams = balance_players(players, target_size, seed=seed, fixed_sizes=final_sizes)
+        averages = [sum(p.rate for p in team) / len(team) for team in teams]
+        return teams, [], max(averages) - min(averages)
+
+    ordered = sorted(players, key=lambda player: (player.rate, player.slot))
+    remainder_players = ordered[:remainder_count]
+    core_players = ordered[remainder_count:]
+    core_sizes = [base_size] * team_count
+    teams = balance_players(core_players, target_size, seed=seed, fixed_sizes=core_sizes)
+
+    core_averages = [sum(player.rate for player in team) / len(team) for team in teams]
+    core_average_diff = max(core_averages) - min(core_averages)
+    weakest_team_indices = sorted(range(team_count), key=lambda index: core_averages[index])
+
+    # 端数内で最も高い人を、基礎平均が最も低いチームから順番に加える。
+    for team_index, player in zip(
+        weakest_team_indices,
+        sorted(remainder_players, key=lambda item: (item.rate, item.slot), reverse=True),
+    ):
+        teams[team_index].append(player)
+
+    return teams, remainder_players, core_average_diff
+
+
 def parse_bulk_players(raw: str) -> tuple[list[tuple[str, int]], list[str]]:
     """「名前:レート」または「名前,レート」の連続入力を解析する。"""
     normalized = (raw or "").translate(str.maketrans("０１２３４５６７８９，；", "0123456789,;"))
@@ -157,7 +197,10 @@ def _init_state() -> None:
     defaults = {
         "bulk_input": "",
         "target_size": 4,
+        "exclude_remainders_from_average": False,
         "teams": [],
+        "remainder_players": [],
+        "core_average_diff": None,
         "regulars": [],
         "regular_import_text": "",
         "notice": "",
@@ -174,6 +217,8 @@ def _init_state() -> None:
 
 def _clear_result() -> None:
     st.session_state.teams = []
+    st.session_state.remainder_players = []
+    st.session_state.core_average_diff = None
 
 
 def _reset_all() -> None:
@@ -182,7 +227,7 @@ def _reset_all() -> None:
         st.session_state[f"rate_{i}"] = DEFAULT_RATE
         st.session_state[f"use_{i}"] = False
     st.session_state.bulk_input = ""
-    st.session_state.teams = []
+    _clear_result()
     st.session_state.notice = "入力をリセットしました。"
 
 
@@ -228,7 +273,19 @@ def _run_assignment() -> None:
         return
     st.session_state.assignment_number += 1
     seed = random.SystemRandom().randrange(2**63)
-    st.session_state.teams = balance_players(players, int(st.session_state.target_size), seed=seed)
+    if st.session_state.exclude_remainders_from_average:
+        teams, remainder_players, core_average_diff = balance_players_without_remainders(
+            players,
+            int(st.session_state.target_size),
+            seed=seed,
+        )
+        st.session_state.teams = teams
+        st.session_state.remainder_players = remainder_players
+        st.session_state.core_average_diff = core_average_diff
+    else:
+        st.session_state.teams = balance_players(players, int(st.session_state.target_size), seed=seed)
+        st.session_state.remainder_players = []
+        st.session_state.core_average_diff = None
     st.session_state.winner_team = 0
     st.session_state.notice = f"{len(players)}人を{len(st.session_state.teams)}チームに分けました。"
 
@@ -313,13 +370,13 @@ def _render_css() -> None:
 
 
 def render_app() -> None:
-    st.set_page_config(page_title="マリオカート ワールド オートバランス", page_icon="🏁", layout="wide")
+    st.set_page_config(page_title="マリカワ オートバランス", page_icon="🏁", layout="wide")
     _init_state()
     _render_css()
 
     st.markdown(
         f"""
-        <h1 style="margin-bottom:0.2rem;">🏁 マリオカート ワールド オートバランス！</h1>
+        <h1 style="margin-bottom:0.2rem;">🏁 マリカワ オートバランス！</h1>
         <div style="font-size:0.95rem; opacity:0.85; margin-bottom:1rem;">
           by <a href="{X_URL}" target="_blank" style="text-decoration:none;">あすとらふぃーだ</a> 
         </div>
@@ -347,7 +404,7 @@ def render_app() -> None:
         "一括入力（名前:レート または 名前,レート）",
         key="bulk_input",
         height=105,
-        placeholder="マリオ:2100, ルイージ:1950, ピーチ:2050\nキノピオ:1800",
+        placeholder="マリオ:8000, ルイージ:9000, ピーチ:9500\nキノピオ:7500",
     )
     bulk_a, bulk_b = st.columns(2)
     bulk_a.button("一括入力を反映", type="primary", use_container_width=True, on_click=_apply_bulk)
@@ -366,6 +423,7 @@ def render_app() -> None:
                     st.checkbox("参加する", key=f"use_{i}")
 
         st.slider("1チームの目安人数", min_value=2, max_value=8, key="target_size")
+        st.checkbox("端数を平均に含めない", key="exclude_remainders_from_average")
         submitted = st.form_submit_button("バランスよくチーム分け", type="primary", use_container_width=True)
     if submitted:
         _run_assignment()
@@ -378,7 +436,22 @@ def render_app() -> None:
         metric_a, metric_b, metric_c = st.columns(3)
         metric_a.metric("参加人数", f"{sum(len(team) for team in teams)}人")
         metric_b.metric("チーム数", f"{len(teams)}チーム")
-        metric_c.metric("平均レート差", f"{max(all_averages) - min(all_averages):.1f}")
+        if st.session_state.exclude_remainders_from_average:
+            remainder_players: list[Player] = st.session_state.remainder_players
+            core_average_diff = st.session_state.core_average_diff
+            metric_c.metric(
+                "平均レート差＋端数プレイヤー",
+                f"{core_average_diff:.1f} ＋ {len(remainder_players)}人",
+            )
+            if remainder_players:
+                metric_c.caption(
+                    "端数：" + "・".join(
+                        player.name
+                        for player in sorted(remainder_players, key=lambda item: item.rate, reverse=True)
+                    )
+                )
+        else:
+            metric_c.metric("平均レート差", f"{max(all_averages) - min(all_averages):.1f}")
 
         for row_start in range(0, len(teams), 3):
             columns = st.columns(3)
